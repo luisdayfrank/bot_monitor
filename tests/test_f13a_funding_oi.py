@@ -54,9 +54,12 @@ def _test_oi_delta():
 
 
 class _FakeClient:
-    def futures_mark_price(self, symbol):
-        return {'lastFundingRate': '0.0001',
+    def futures_mark_price(self, symbol=None):
+        info = {'symbol': symbol or 'XUSDT', 'lastFundingRate': '0.0001',
                 'nextFundingTime': int(time.time() * 1000) + 2 * H}
+        if symbol is None:
+            return [info]
+        return info
 
     def futures_open_interest(self, symbol):
         return {'openInterest': '105.0'}
