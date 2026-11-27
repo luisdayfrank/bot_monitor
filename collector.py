@@ -324,40 +324,61 @@ class DataCollector:
 
     # ── F13a.1/F13a.2: polling de microestructura ─────────────────────────
     async def _poll_funding_rate(self):
-        """F13a.1: funding rate cada 5 min (todas las monedas)."""
+        """F13a.1: funding cada 5 min en UNA sola llamada (todos los símbolos)."""
         ahora_ms = int(time.time() * 1000)
+        try:
+            infos = await asyncio.to_thread(self.client.futures_mark_price)
+        except Exception as e:
+            print(f"  ⚠️ [F13a] funding poll: {e}")
+            return
+        if isinstance(infos, dict):
+            infos = [infos]
+        por_simbolo = {}
+        for info in infos or []:
+            if not isinstance(info, dict):
+                continue
+            sym = str(info.get('symbol') or '').upper()
+            if sym:
+                por_simbolo[sym] = info
         for symbol in CONFIG.symbols:
-            try:
-                info = await asyncio.to_thread(
-                    self.client.futures_mark_price, symbol=symbol)
-                rate, interp = calcular_funding_features(
-                    info.get('lastFundingRate'),
-                    info.get('nextFundingTime'), ahora_ms)
-                if rate is None:
-                    continue
-                self.micro_features[symbol]['funding_rate_8h'] = rate
-                self.micro_features[symbol]['funding_rate_1h_interp'] = interp
-            except Exception as e:
-                print(f"  ⚠️ [F13a] funding {symbol}: {e}")
+            info = por_simbolo.get(str(symbol).upper())
+            if not info:
+                continue
+            rate, interp = calcular_funding_features(
+                info.get('lastFundingRate'),
+                info.get('nextFundingTime'), ahora_ms)
+            if rate is None:
+                continue
+            self.micro_features[symbol]['funding_rate_8h'] = rate
+            self.micro_features[symbol]['funding_rate_1h_interp'] = interp
 
     async def _poll_open_interest(self):
-        """F13a.2: open interest cada 1 min (todas las monedas)."""
+        """F13a.2: OI cada 1 min con llamadas en paralelo (semáforo)."""
         ahora_ms = int(time.time() * 1000)
-        for symbol in CONFIG.symbols:
-            try:
+        sem = asyncio.Semaphore(int(getattr(
+            CONFIG, 'learning_market_poll_concurrency', 8)))
+
+        async def _uno(symbol):
+            async with sem:
                 info = await asyncio.to_thread(
                     self.client.futures_open_interest, symbol=symbol)
-                oi = float(info.get('openInterest') or 0)
-                if oi <= 0:
-                    continue
-                hist = self._oi_hist[symbol]
-                hist.append((ahora_ms, oi))
-                self.micro_features[symbol]['oi_delta_5m_pct'] = (
-                    calcular_oi_delta_pct(hist, ahora_ms, 5 * 60_000))
-                self.micro_features[symbol]['oi_delta_1h_pct'] = (
-                    calcular_oi_delta_pct(hist, ahora_ms, 60 * 60_000))
-            except Exception as e:
-                print(f"  ⚠️ [F13a] OI {symbol}: {e}")
+                return symbol, float(info.get('openInterest') or 0)
+
+        resultados = await asyncio.gather(
+            *[_uno(s) for s in CONFIG.symbols], return_exceptions=True)
+        for item in resultados:
+            if isinstance(item, Exception):
+                print(f"  ⚠️ [F13a] OI poll: {item}")
+                continue
+            symbol, oi = item
+            if oi <= 0:
+                continue
+            hist = self._oi_hist[symbol]
+            hist.append((ahora_ms, oi))
+            self.micro_features[symbol]['oi_delta_5m_pct'] = (
+                calcular_oi_delta_pct(hist, ahora_ms, 5 * 60_000))
+            self.micro_features[symbol]['oi_delta_1h_pct'] = (
+                calcular_oi_delta_pct(hist, ahora_ms, 60 * 60_000))
 
     async def _loop_funding(self):
         while not self._shutdown.is_set():

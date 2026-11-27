@@ -529,10 +529,17 @@ class SignalGenerator:
                 #    vela, ANTES de cualquier lógica de decisión y del `continue`
                 #    del aborto NEUTRAL_GRID (si no, se pierden snapshots).
                 if self.learning_engine is not None:
+                    _t0_lat = time.perf_counter()
                     try:
                         self.learning_engine.on_vela_15m(symbol)
                     except Exception as e_learn:
                         print(f"  ⚠️ [LEARN] hook {symbol}: {e_learn}")
+                    finally:
+                        _dt_ms = (time.perf_counter() - _t0_lat) * 1000.0
+                        if _dt_ms > getattr(
+                                CONFIG, 'learning_latency_warn_ms', 200):
+                            print(f"  ⏱️ [LAT] on_vela_15m {symbol}: "
+                                  f"{_dt_ms:.0f}ms")
                 atr_val = data.get('atr')
                 if atr_val and atr_val > 0:
                     self._atr_historico[symbol].append(atr_val)

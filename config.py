@@ -94,6 +94,10 @@ class Config(BaseModel):
     learning_death_retrace_atr: float = 1.0
     learning_death_no_extreme_min: int = 15
     learning_death_adx_drop_pct: float = 30.0
+
+    # F13a.1-2 optimization (2026-11-27)
+    learning_market_poll_concurrency: int = 8
+    learning_latency_warn_ms: int = 200
     learning_squeeze_bb_pct_threshold: float = 30.0
     learning_breakout_min_er: float = 0.40
     learning_exit_mode: str = "OFF"             # OFF | SHADOW | ACTIVE (Fase 8) - OFF = no ajusta salidas
