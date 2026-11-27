@@ -2805,8 +2805,10 @@ class LearningEngine:
             await self.entrenar_todo()
             try:
                 rf = await ldb.calcular_regime_changes_per_month()
-                print(f"  🧠 [F13a.5] cambios/mes={rf['per_month']} "
-                      f"(n={rf['changes']}, meses={rf['months']}) "
+                print(f"  🧠 [F13a.5] reales={rf['real']}/{rf['changes']} | "
+                      f"cambios/simbolo/mes={rf['per_symbol_month']} "
+                      f"(reales={rf['per_symbol_month_real']}, "
+                      f"simbolos={rf['symbols']}, meses={rf['months']}) "
                       f"-> walk_forward={rf['walk_forward']}")
             except Exception as e:
                 print(f"  ⚠️ [F13a.5] {e}")

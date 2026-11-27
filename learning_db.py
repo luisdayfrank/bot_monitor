@@ -617,24 +617,39 @@ async def guardar_regime_transitions_batch(rows: list):
 
 
 async def calcular_regime_changes_per_month(horas: int = 24 * 90):
-    """F13a.5: cambios de regimen/mes y ventana walk-forward recomendada."""
+    """F13a.5: cambios de regimen por simbolo/mes y ventana walk-forward.
+
+    El denominador es el span real de datos (minimo 1 dia), no 1 mes fijo.
+    Se loguean transiciones totales y reales (fue_transicion_real=1); la
+    decision usa el total por simbolo/mes, como el conteo literal del plan.
+    """
     def _op():
         conn = _get_conn()
         ts_corte = int(time.time() * 1000) - horas * 3600_000
         row = conn.execute(
-            "SELECT COUNT(*), MIN(timestamp_15m), MAX(timestamp_15m) "
+            "SELECT COUNT(*), "
+            "SUM(CASE WHEN fue_transicion_real = 1 THEN 1 ELSE 0 END), "
+            "COUNT(DISTINCT symbol), MIN(timestamp_15m), MAX(timestamp_15m) "
             "FROM regime_transitions WHERE timestamp_15m >= ? "
             "AND from_regime != to_regime", (ts_corte,)).fetchone()
         n = int(row[0] or 0)
+        reales = int(row[1] or 0)
+        simbolos = int(row[2] or 0)
         if n <= 0:
-            return {'changes': 0, 'months': 0.0, 'per_month': 0.0,
-                    'walk_forward': '30/10'}
-        span_ms = max(0, int(row[2] or 0) - int(row[1] or 0))
-        meses = max(1.0, span_ms / (30 * 86400_000))
+            return {'changes': 0, 'real': 0, 'symbols': 0, 'months': 0.0,
+                    'per_month': 0.0, 'per_symbol_month': 0.0,
+                    'per_symbol_month_real': 0.0, 'walk_forward': '30/10'}
+        span_ms = max(0, int(row[4] or 0) - int(row[3] or 0))
+        meses = max(span_ms / (30 * 86400_000), 1.0 / 30.0)
         por_mes = n / meses
-        return {'changes': n, 'months': round(meses, 2),
-                'per_month': round(por_mes, 2),
-                'walk_forward': '15/5' if por_mes > 3 else '30/10'}
+        por_simbolo = (n / simbolos / meses) if simbolos else 0.0
+        por_simbolo_real = (reales / simbolos / meses) if simbolos else 0.0
+        return {'changes': n, 'real': reales, 'symbols': simbolos,
+                'months': round(meses, 2),
+                'per_month': round(por_mes, 1),
+                'per_symbol_month': round(por_simbolo, 1),
+                'per_symbol_month_real': round(por_simbolo_real, 1),
+                'walk_forward': '15/5' if por_simbolo > 3 else '30/10'}
     return await _run(_op)
 
 
