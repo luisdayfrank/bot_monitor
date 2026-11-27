@@ -291,6 +291,66 @@ CREATE INDEX IF NOT EXISTS idx_rt_symbol_ts ON regime_transitions(symbol, timest
 CREATE INDEX IF NOT EXISTS idx_rt_transition ON regime_transitions(from_regime, to_regime);
 
 -- ----------------------------------------------------------------------------
+-- F14.1-2: trend_events — tendencias validas (MVT)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS trend_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    direction TEXT NOT NULL,              -- LONG | SHORT
+    regime TEXT NOT NULL,
+    ts_inicio INTEGER NOT NULL,           -- epoch_ms
+    ts_fin INTEGER,                       -- epoch_ms (muerte)
+    magnitud_atr REAL,
+    niveles_cruzados INTEGER,
+    death_reason TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(symbol, ts_inicio, direction)
+);
+CREATE INDEX IF NOT EXISTS idx_te_symbol_ts ON trend_events(symbol, ts_inicio);
+CREATE INDEX IF NOT EXISTS idx_te_direction ON trend_events(direction);
+CREATE INDEX IF NOT EXISTS idx_te_regime ON trend_events(regime);
+
+-- ----------------------------------------------------------------------------
+-- F14.1-4: event_phases — PRE/DURING/DEATH/POST con features v2.0
+-- F14.3-4: negativos PRE con trend_event_id NULL + sampled_for_event_id
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS event_phases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trend_event_id INTEGER,               -- NULL para negativos PRE
+    sampled_for_event_id INTEGER,         -- evento positivo pareado (negativos)
+    snapshot_id INTEGER,                  -- FK feature_snapshots.id
+    timestamp_15m INTEGER NOT NULL,       -- epoch_ms
+    phase TEXT NOT NULL CHECK (phase IN ('PRE', 'DURING', 'DEATH', 'POST')),
+    label INTEGER,                        -- 0 | 1
+    prediction REAL,
+
+    -- Features v2.0 (FEATURE_REGISTRY; bid_ask_imbalance NULL hasta F13a.3)
+    rsi_15m REAL, adx_15m REAL, mfm_sma5 REAL, er_15m REAL,
+    atr_pct_15m REAL, volume_ratio REAL, bb_width_pct_pct REAL,
+    pct_b REAL, dist_to_recent_high_pct REAL,
+    dist_to_recent_low_pct REAL, funding_rate_8h REAL,
+    funding_rate_1h_interp REAL, oi_delta_5m_pct REAL,
+    oi_delta_1h_pct REAL, bid_ask_imbalance REAL,
+    regime TEXT, direction TEXT,
+
+    features_extra_json TEXT,
+    feature_schema_version TEXT NOT NULL DEFAULT 'v2.0',
+    sampling_quality TEXT DEFAULT 'normal',   -- 'normal' | 'low'
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (trend_event_id) REFERENCES trend_events(id)
+);
+CREATE INDEX IF NOT EXISTS idx_ep_event ON event_phases(trend_event_id);
+CREATE INDEX IF NOT EXISTS idx_ep_sampled ON event_phases(sampled_for_event_id);
+CREATE INDEX IF NOT EXISTS idx_ep_ts ON event_phases(timestamp_15m);
+CREATE INDEX IF NOT EXISTS idx_ep_phase_label ON event_phases(phase, label);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ep_unique_pos
+    ON event_phases(trend_event_id, phase, snapshot_id)
+    WHERE trend_event_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ep_unique_neg
+    ON event_phases(sampled_for_event_id, phase, snapshot_id)
+    WHERE trend_event_id IS NULL AND sampled_for_event_id IS NOT NULL;
+
+-- ----------------------------------------------------------------------------
 -- 3.7 exit_outcomes (Pilar 4) — con fees y neto (corrección §3C)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS exit_outcomes (

@@ -39,6 +39,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 import learning_db as ldb
+from event_learning import EventLearningPipeline
 
 from database_v5 import (  # F1.6 / F6 / F7
     cargar_near_miss_seguimientos_finalizados,
@@ -2389,6 +2390,9 @@ class LearningEngine:
                 CONFIG, 'learning_atr_significance_mult', 1.5),
             fee_pct=self.fee_pct)   # F12.2-bis — B3: umbral neto de fees
 
+        # F14.1-4: TrendDetector + EventLabeler + NegativeSampler
+        self.event_pipeline = EventLearningPipeline(self)
+
         self.learner_hora_local = learner_hora_local
         self.tz_offset = timezone_offset_horas
 
@@ -2401,6 +2405,7 @@ class LearningEngine:
         self._lock_t = threading.Lock()
 
         self._last_label_run = 0.0
+        self._last_event_run = 0.0
         self._last_sync_velas = 0.0
         self._last_learner_run = 0.0
         self._last_transiciones_run = 0.0
@@ -2743,6 +2748,15 @@ class LearningEngine:
         # F6.3: FireOutcomeImporter (cada 15 min) y F6.4 labeler (cada hora)
         await self.fire_importer.run(ahora)
         await self.breakout_labeler.run(ahora)
+
+        # F14.1-4: pipeline de eventos (cada hora)
+        if ahora - getattr(self, '_last_event_run', 0) > getattr(
+                self.cfg, 'learning_event_pipeline_interval_seg', 3600):
+            self._last_event_run = ahora
+            try:
+                await self.event_pipeline.run(ahora)
+            except Exception as e:
+                print(f"  ⚠️ [F14] pipeline: {e}")
 
         # F1.7: Health NMI monitor (cada hora)
         if ahora - getattr(self, '_last_nmi_health_run', 0) > 3600:

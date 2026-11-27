@@ -440,6 +440,25 @@ _SNAPSHOT_COLS = [
     'feature_schema_version',
 ]
 
+# F14.1-2: columnas de trend_events
+TREND_EVENT_COLS = [
+    'symbol', 'direction', 'regime', 'ts_inicio', 'ts_fin',
+    'magnitud_atr', 'niveles_cruzados', 'death_reason',
+]
+
+# F14.1-4: columnas de event_phases (orden estable para INSERT)
+EVENT_PHASE_COLS = [
+    'trend_event_id', 'sampled_for_event_id', 'snapshot_id', 'timestamp_15m',
+    'phase', 'label', 'prediction',
+    'rsi_15m', 'adx_15m', 'mfm_sma5', 'er_15m', 'atr_pct_15m',
+    'volume_ratio', 'bb_width_pct_pct', 'pct_b',
+    'dist_to_recent_high_pct', 'dist_to_recent_low_pct',
+    'funding_rate_8h', 'funding_rate_1h_interp',
+    'oi_delta_5m_pct', 'oi_delta_1h_pct', 'bid_ask_imbalance',
+    'regime', 'direction', 'features_extra_json',
+    'feature_schema_version', 'sampling_quality',
+]
+
 
 async def guardar_snapshots_batch(rows: list):
     """INSERT OR IGNORE por lote — idempotente ante reconexiones."""
@@ -662,6 +681,77 @@ async def cargar_transiciones_pendientes(antes_de_ms: int, limit: int = 500):
                ORDER BY timestamp_15m ASC LIMIT ?""",
             (int(antes_de_ms), int(limit))).fetchall()
         return [dict(r) for r in rows]
+
+    return await _run(_op)
+
+
+async def cargar_snapshots_eventos(horas: int = 24 * 7):
+    """F14.1-4: snapshots v1.2 (features completas) para TrendDetector."""
+    def _op():
+        conn = _get_conn()
+        ts_corte = int(time.time() * 1000) - horas * 3600_000
+        rows = conn.execute(
+            "SELECT * FROM feature_snapshots "
+            "WHERE feature_schema_version = 'v1.2' AND timestamp_15m >= ? "
+            "ORDER BY symbol, timestamp_15m", (ts_corte,)).fetchall()
+        return [dict(r) for r in rows]
+
+    return await _run(_op)
+
+
+async def guardar_trend_events_batch(rows: list):
+    """F14.1-2: INSERT OR IGNORE y devuelve filas con id."""
+    if not rows:
+        return []
+    ph = ", ".join(["?"] * len(TREND_EVENT_COLS))
+    sql = (f"INSERT OR IGNORE INTO trend_events "
+           f"({', '.join(TREND_EVENT_COLS)}) VALUES ({ph})")
+
+    def _op():
+        conn = _get_conn()
+        salida = []
+        for r in rows:
+            conn.execute(sql, tuple(r.get(c) for c in TREND_EVENT_COLS))
+            row = conn.execute(
+                "SELECT id FROM trend_events "
+                "WHERE symbol = ? AND ts_inicio = ? AND direction = ?",
+                (r.get('symbol'), r.get('ts_inicio'), r.get('direction'))
+            ).fetchone()
+            r2 = dict(r)
+            r2['id'] = row[0] if row else None
+            salida.append(r2)
+        conn.commit()
+        return salida
+
+    return await _run(_op)
+
+
+async def cargar_trend_events(horas: int = 24 * 90):
+    def _op():
+        conn = _get_conn()
+        ts_corte = int(time.time() * 1000) - horas * 3600_000
+        rows = conn.execute(
+            "SELECT * FROM trend_events WHERE ts_inicio >= ? "
+            "ORDER BY symbol, ts_inicio", (ts_corte,)).fetchall()
+        return [dict(r) for r in rows]
+
+    return await _run(_op)
+
+
+async def guardar_event_phases_batch(rows: list):
+    """F14.1-4: INSERT OR IGNORE de PRE/DURING/DEATH/POST."""
+    if not rows:
+        return 0
+    filas = [tuple(r.get(c) for c in EVENT_PHASE_COLS) for r in rows]
+    ph = ", ".join(["?"] * len(EVENT_PHASE_COLS))
+    sql = (f"INSERT OR IGNORE INTO event_phases "
+           f"({', '.join(EVENT_PHASE_COLS)}) VALUES ({ph})")
+
+    def _op():
+        conn = _get_conn()
+        conn.executemany(sql, filas)
+        conn.commit()
+        return len(filas)
 
     return await _run(_op)
 

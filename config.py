@@ -81,6 +81,19 @@ class Config(BaseModel):
     # F13a.4 (plan v7) - regimen TRAP (crowding)
     learning_trap_funding_abs_pct: float = 0.05   # |funding_rate_8h| > 0.05%
     learning_trap_oi_delta_1h_pct: float = 15.0   # oi_delta_1h_pct > 15%
+
+    # F14.1-4 (plan v7) - Event-Driven Learning (MVT + fases)
+    learning_event_dias: int = 7
+    learning_event_pipeline_interval_seg: int = 3600
+    learning_mvt_min_duration_min: int = 15
+    learning_mvt_min_atr: float = 1.5
+    learning_mvt_min_levels: int = 2
+    learning_mvt_volume_ratio: float = 1.2
+    learning_mvt_volume_sustain_pct: float = 60.0
+    learning_mvt_max_retrace_atr: float = 0.7
+    learning_death_retrace_atr: float = 1.0
+    learning_death_no_extreme_min: int = 15
+    learning_death_adx_drop_pct: float = 30.0
     learning_squeeze_bb_pct_threshold: float = 30.0
     learning_breakout_min_er: float = 0.40
     learning_exit_mode: str = "OFF"             # OFF | SHADOW | ACTIVE (Fase 8) - OFF = no ajusta salidas
