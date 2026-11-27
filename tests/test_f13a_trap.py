@@ -71,19 +71,63 @@ def _test_histeresis():
 
 
 async def _test_regime_changes():
+    # 4 transiciones (3 reales + 1 falsa) en 30 dias, 1 simbolo
     await ldb.init_learning_db(':memory:')
     ahora = int(time.time() * 1000)
     rows = []
-    for dias in (30, 20, 10, 0):
+    for i, dias in enumerate((30, 20, 10, 0)):
         rows.append({'symbol': 'XUSDT', 'timestamp_15m': ahora - dias * D,
                      'from_regime': 'RANGE', 'to_regime': 'TREND_UP',
-                     'adx_15m': 30.0})
+                     'adx_15m': 30.0,
+                     'fue_transicion_real': 0 if i == 0 else 1})
     await ldb.guardar_regime_transitions_batch(rows)
     r = await ldb.calcular_regime_changes_per_month()
     assert r['changes'] == 4, r
-    assert r['per_month'] == 4.0, r
+    assert r['real'] == 3, r
+    assert r['symbols'] == 1, r
+    assert abs(r['months'] - 1.0) < 0.01, r
+    assert abs(r['per_month'] - 4.0) < 0.01, r
+    assert abs(r['per_symbol_month'] - 4.0) < 0.01, r
+    assert abs(r['per_symbol_month_real'] - 3.0) < 0.01, r
     assert r['walk_forward'] == '15/5', r
-    print('  [OK] F13a.5: 4 cambios/mes -> walk_forward 15/5')
+    print('  [OK] F13a.5: 4 transiciones/30d -> 4.0/simbolo/mes (15/5)')
+    await ldb.close_learning_db()
+
+    # 4 transiciones en 10 dias: el bug anterior daba meses=1.0 -> 4/mes
+    await ldb.init_learning_db(':memory:')
+    rows = []
+    for dias in (10, 7, 3, 0):
+        rows.append({'symbol': 'XUSDT', 'timestamp_15m': ahora - dias * D,
+                     'from_regime': 'RANGE', 'to_regime': 'TREND_UP',
+                     'adx_15m': 30.0, 'fue_transicion_real': 1})
+    await ldb.guardar_regime_transitions_batch(rows)
+    r = await ldb.calcular_regime_changes_per_month()
+    assert r['changes'] == 4 and r['real'] == 4, r
+    assert abs(r['months'] - 0.33) < 0.01, r
+    assert abs(r['per_month'] - 12.0) < 0.05, r
+    assert abs(r['per_symbol_month'] - 12.0) < 0.05, r
+    assert r['walk_forward'] == '15/5', r
+    print('  [OK] F13a.5: 4 transiciones/10d -> 12.0/simbolo/mes (span real)')
+    await ldb.close_learning_db()
+
+    # 2 transiciones en 20 dias, 2 simbolos -> 1.5/simbolo/mes -> 30/10
+    await ldb.init_learning_db(':memory:')
+    rows = [
+        {'symbol': 'XUSDT', 'timestamp_15m': ahora - 20 * D,
+         'from_regime': 'RANGE', 'to_regime': 'TREND_UP', 'adx_15m': 30.0,
+         'fue_transicion_real': 1},
+        {'symbol': 'YUSDT', 'timestamp_15m': ahora,
+         'from_regime': 'RANGE', 'to_regime': 'TREND_UP', 'adx_15m': 30.0,
+         'fue_transicion_real': 1},
+    ]
+    await ldb.guardar_regime_transitions_batch(rows)
+    r = await ldb.calcular_regime_changes_per_month()
+    assert r['changes'] == 2 and r['real'] == 2, r
+    assert r['symbols'] == 2, r
+    assert abs(r['months'] - 0.67) < 0.01, r
+    assert abs(r['per_symbol_month'] - 1.5) < 0.05, r
+    assert r['walk_forward'] == '30/10', r
+    print('  [OK] F13a.5: 2 transiciones/20d, 2 simbolos -> 1.5/simbolo/mes (30/10)')
     await ldb.close_learning_db()
 
 
