@@ -564,7 +564,9 @@ class Config(BaseModel):
     grid_fees_diarias_max_pct: float = 1.5      # PR-B (transitorio): 0.5→1.5 durante la
                                                 # transición PR-C/D/E. Volver a 0.5 al terminar
                                                 # PR-F. Hot: /set_threshold grid_fees_diarias_max_pct
-    grid_limite_perdida_diaria_usdt: float = -100.0  # PR-A: PnL NETO diario (realizedPnl - commission) que aborta todos los grids
+    # P0-A (2026-11-27): -100 era el 100% de trading_capital_max_usdt y no
+    # frenaba nada. Canary/testnet: -10; en real usar -5 o menos.
+    grid_limite_perdida_diaria_usdt: float = -10.0  # PR-A: PnL NETO diario (realizedPnl - commission) que aborta todos los grids
 
     # â”€â”€ FASE 1: ReduceOnly fix â”€â”€
     grid_cierre_cooldown_seg: int = 300         # Cooldown tras CIERRE_FALLIDO (5 min)
@@ -573,7 +575,7 @@ class Config(BaseModel):
     # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     # FASE 4.5: SWEEPER DE HUÃ‰RFANOS + CIERRE POR PAR + DETECTOR DE PIERNA ATASCADA
     # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-    fase45_policy: str = "ACTIVE"               # OFF | SHADOW | ACTIVE
+    fase45_policy: str = "SHADOW"               # P0-A: detector/log, sin ejecutar cierres
     fase45_sweeper_interval_seg: int = 900      # Barrido de posiciones cada 15 min (+1 al arranque)
     fase45_pair_fee_taker: float = 0.0005       # Taker fee estimado por pierna (0.05%)
     fase45_pair_fee_margin_mult: float = 2.0    # Neto del par debe ser >= fees_est Ã— este margen
@@ -582,7 +584,7 @@ class Config(BaseModel):
     fase45_stuck_age_hours: float = 2.0         # Detector: edad mÃ­nima del round-trip
     fase45_stuck_dist_steps: float = 3.0        # Detector: distancia en contra, en steps
     fase45_max_cierres_por_dia: int = 10        # Tope de seguridad diario de cierres F45
-    fase45_live_pair_close: bool = True        # 4.5.2: cerrar pares atascados en grids VIVOS (requiere policy ACTIVE)
+    fase45_live_pair_close: bool = False       # P0-A: OFF hasta idempotencia de fills
 
     # Helper para lag guard adaptativo
     def get_lag_guard_ms(self) -> int:

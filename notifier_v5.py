@@ -8,13 +8,21 @@ from datetime import datetime, timedelta
 from plyer import notification
 from telegram import Bot, Update, InputFile
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
+from telegram.request import HTTPXRequest
 from config import CONFIG
 from database_v5 import obtener_tamano_db_mb
 import pytz
 
 class Notifier:
     def __init__(self):
-        self.bot = Bot(token=CONFIG.telegram_token) if CONFIG.telegram_token else None
+        # P0-A: pool explícito; el default se agotaba con getUpdates
+        # long-poll + ráfagas de alertas (8.7k Pool timeout en 10 días).
+        self._request = (HTTPXRequest(connection_pool_size=8, pool_timeout=10.0)
+                         if CONFIG.telegram_token else None)
+        self.bot = (Bot(token=CONFIG.telegram_token, request=self._request)
+                    if CONFIG.telegram_token else None)
+        self._send_sem = asyncio.Semaphore(4)
         self._last_update_id = 0
         self.signal_generator = None
         self._ws_last_msg_time = datetime.now(pytz.UTC)
@@ -54,15 +62,24 @@ class Notifier:
         if not self.bot or not CONFIG.telegram_chat_id:
             return False
 
+        parse_mode = ParseMode.HTML
         for intento in range(max_retries):
             try:
                 await self.bot.send_message(
                     chat_id=CONFIG.telegram_chat_id,
                     text=mensaje,
-                    parse_mode=ParseMode.HTML
+                    parse_mode=parse_mode
                 )
                 return True
             except Exception as e:
+                # P0-A: un HTML inválido no se arregla reintentando el mismo
+                # texto; se reintenta una vez en texto plano para no perder la alerta.
+                if (isinstance(e, BadRequest) and parse_mode is not None
+                        and 'parse entities' in str(e).lower()):
+                    logging.warning(
+                        "Telegram HTML inválido (%s); reintentando en texto plano", e)
+                    parse_mode = None
+                    continue
                 delay = 2 ** intento  # 1s, 2s, 4s, 8s
                 if intento < max_retries - 1:
                     logging.warning(f"Telegram error (intento {intento+1}/{max_retries}): {e}. Reintentando en {delay}s...")
@@ -82,7 +99,8 @@ class Notifier:
             print(f"  [TELEGRAM] Mensaje truncado de {len(mensaje)} a 4000 chars")
             mensaje = mensaje[:4000] + "\n\n<i>[Mensaje truncado por límite de Telegram]</i>"
         
-        enviado = await self._enviar_con_reintentos(mensaje)
+        async with self._send_sem:
+            enviado = await self._enviar_con_reintentos(mensaje)
         if enviado:
             print(f"  📤 Telegram: {mensaje[:45]}...")
         else:

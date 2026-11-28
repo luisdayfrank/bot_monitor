@@ -399,6 +399,9 @@ class GridExecutor:
         self._cancelaciones_propias: Set[str] = set()
         # V8: Locks por símbolo para sincronización
         self._symbol_locks: Dict[str, asyncio.Lock] = {}
+        # P0-B: lock por grid para que dos tareas no apliquen el mismo fill
+        # a posicion_neta (load+apply+mark deben ser atómicos en proceso).
+        self._fill_locks: Dict[int, asyncio.Lock] = {}
         # FASE 4.5: estado del sweeper de huérfanos / cierre por par
         self._f45_ultimo_barrido: float = 0.0
         self._f45_cierres_hoy: int = 0
@@ -413,6 +416,13 @@ class GridExecutor:
         if symbol not in self._symbol_locks:
             self._symbol_locks[symbol] = asyncio.Lock()
         return self._symbol_locks[symbol]
+
+    def _get_fill_lock(self, grid_id: int) -> asyncio.Lock:
+        """P0-B: lock por grid para serializar el pipeline de fills."""
+        key = int(grid_id)
+        if key not in self._fill_locks:
+            self._fill_locks[key] = asyncio.Lock()
+        return self._fill_locks[key]
 
     def _normalizar_params_b5(self, symbol: str, params: dict, price: float):
         """
@@ -3201,6 +3211,16 @@ class GridExecutor:
 
 
     async def _procesar_fills_pendientes(self, symbol: str, state: GridExecutionState):
+        """P0-B: serializa el pipeline de fills por grid.
+
+        El reconciliador y el poll proactivo podían cargar el mismo
+        fills_tracking(procesado=0) antes de que ninguno lo marcara; _on_fill_real
+        sumaba qty dos veces a posicion_neta. El lock cubre load+apply+mark.
+        """
+        async with self._get_fill_lock(state.grid_id):
+            return await self._procesar_fills_pendientes_locked(symbol, state)
+
+    async def _procesar_fills_pendientes_locked(self, symbol: str, state: GridExecutionState):
         """
         Procesa fills que están en tracking pero no han sido aplicados al estado.
         CR16 FIX: Pipeline de procesamiento garantizado.
@@ -3240,6 +3260,16 @@ class GridExecutor:
                 if any(v is None for v in [price, qty, commission, side, binance_order_id, binance_trade_id]):
                     print(f"  ⚠️ [FASE 3] {symbol} Fill {fill_id} con datos faltantes, marcando como ERROR")
                     await marcar_fill_procesado(fill_id, 'DATOS_FALTANTES')
+                    procesado_ok = True
+                    continue
+
+                # P0-B: si el PnL ya está en pnl_eventos, el fill ya se aplicó
+                # (o lo contabilizó el cierre directo _paso_cerrar_posicion).
+                # No volver a tocar posicion_neta; marcar y salir.
+                if await pnl_evento_existe(str(binance_trade_id)):
+                    print(f"  [FASE 3] {symbol} Fill {fill_id} ya contabilizado "
+                          f"(trade {binance_trade_id}) — skip RAM")
+                    await marcar_fill_procesado(fill_id, 'YA_CONTABILIZADO')
                     procesado_ok = True
                     continue
 
