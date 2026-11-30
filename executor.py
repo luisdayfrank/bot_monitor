@@ -2529,6 +2529,32 @@ class GridExecutor:
                 print(f"  ⚠️ [EXECUTOR] {symbol} Ya hay grid activo")
                 return
 
+            # P0-C (2026-11-30): no abrir un grid sobre una posición existente
+            # sin dueño. El sweeper F45 la detecta, pero la creación podía
+            # adelantarse y mezclar la posición huérfana con el grid nuevo,
+            # dejando CR16 continuo (FET/SUI/UNI, 27-30 Nov).
+            try:
+                _positions = await self._api_call(asyncio.to_thread(
+                    self.client.futures_position_information, symbol=symbol))
+                if isinstance(_positions, dict):
+                    _positions = [_positions]
+                if self._hedge_mode:
+                    _amt_long = abs(float(self._get_position_amt_hedge(_positions, 'LONG')))
+                    _amt_short = abs(float(self._get_position_amt_hedge(_positions, 'SHORT')))
+                    _pos_existente = max(_amt_long, _amt_short)
+                else:
+                    _pos_existente = (abs(float(_positions[0].get('positionAmt', 0)))
+                                      if _positions else 0.0)
+                if _pos_existente > 0.0001:
+                    print(f"  🛑 [P0-C] {symbol} CREACIÓN BLOQUEADA: posición "
+                          f"existente {_pos_existente:.4f} sin grid dueño. "
+                          f"Cerrar/reconciliar antes de abrir otro grid.")
+                    return
+            except Exception as e_pos:
+                print(f"  ⚠️ [P0-C] {symbol} No se pudo verificar posición: {e_pos}. "
+                      f"Creación bloqueada por seguridad.")
+                return
+
             # V7.1 FASE 1: Verificación CRÍTICA de órdenes huérfanas
             tiene_huerfanas = await self._verificar_grid_existente_en_binance(symbol)
             if tiene_huerfanas:
