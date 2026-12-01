@@ -43,6 +43,13 @@ class _DStub(ex.GridExecutor):
         self._limite_perdida_dia = ""
         self.notifier = _Notifier()
         self.abortos = 0
+        self.signal_states = {
+            'AAAUSDT': SimpleNamespace(
+                estado='NEUTRAL_GRID', _prev_estado='MONITOREO',
+                neutral_grid_timestamp=1, grid_params_neutral={},
+                filtro_macro_aprobado=True, direccion_filtro='LONG'),
+            'BBBUSDT': SimpleNamespace(estado='ARMED', _prev_estado='MONITOREO'),
+        }
 
     async def _abortar_grid(self, symbol, razon):
         self.abortos += 1
@@ -64,7 +71,9 @@ async def _test_p0d_latch():
     assert stub.notifier.n == 1, f'alertas={stub.notifier.n}'
     assert stub.abortos == 1, f'abortos={stub.abortos}'
     assert stub._limite_perdida_dia == time.strftime('%Y-%m-%d')
-    print('  [OK] P0-D: límite diario alerta/aborta una sola vez')
+    assert stub.signal_states['AAAUSDT'].estado == 'MONITOREO'
+    assert stub.signal_states['BBBUSDT'].estado == 'MONITOREO'
+    print('  [OK] P0-D/I: límite una vez + reset de todos los SignalState')
 
 
 class _BlockStub(ex.GridExecutor):

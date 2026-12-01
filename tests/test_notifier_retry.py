@@ -76,7 +76,8 @@ async def _run_retry_after():
 
     assert ok
     assert n.bot.calls == 2, n.bot.calls
-    print('  [OK] P0-J: 429/RetryAfter -> espera y reintenta')
+    assert n._send_block_until > 0
+    print('  [OK] P0-J: 429/RetryAfter -> espera, reintenta y bloquea temporalmente')
 
 
 def main():
