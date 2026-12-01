@@ -73,7 +73,21 @@ async def _main():
                       f"created={r['created_at']}")
 
             if not rows:
-                print("Nada que limpiar.")
+                print("No hay grids ACTIVO/CIERRE_FALLIDO.")
+                if args.apply:
+                    # P0-G one-time: limpiar órdenes NEW stale de grids ya
+                    # cerrados/fallidos aunque no haya grids que cerrar.
+                    await cur.execute(
+                        "UPDATE grid_ejecucion_ordenes o "
+                        "JOIN grid_ejecuciones g ON g.id = o.grid_ejecucion_id "
+                        "SET o.status='CANCELED' "
+                        "WHERE g.trading_mode=%s "
+                        "AND g.estado IN ('CERRADO','CIERRE_FALLIDO') "
+                        "AND o.status IN (%s,%s,%s,%s)",
+                        (args.mode, *OPEN_ORDER_STATUS))
+                    n_stale = cur.rowcount
+                    await conn.commit()
+                    print(f"Órdenes stale CANCELED: {n_stale}")
                 return
 
             ids = [int(r["id"]) for r in rows]
@@ -110,7 +124,7 @@ async def _main():
                 f"UPDATE grid_ejecuciones SET estado='CERRADO', "
                 f"razon_cierre=CONCAT(COALESCE(razon_cierre,''), "
                 f"IF(COALESCE(razon_cierre,'')='', '', ' | '), %s), "
-                f"closed_at=NOW() "
+                f"closed_at=IF(closed_at IS NULL, NOW(), closed_at) "
                 f"WHERE id IN ({fmt}) AND estado IN (%s,%s)",
                 (args.reason, *ids, *ESTADOS))
             n_grid = cur.rowcount
@@ -123,6 +137,18 @@ async def _main():
                 f"AND status IN (%s,%s,%s,%s)",
                 (*ids, *OPEN_ORDER_STATUS))
             n_orders = cur.rowcount
+
+            # P0-G (one-time): limpiar también órdenes NEW stale de grids ya
+            # cerrados/fallidos de TESTNET (backup: 2,455). No toca grids activos.
+            await cur.execute(
+                "UPDATE grid_ejecucion_ordenes o "
+                "JOIN grid_ejecuciones g ON g.id = o.grid_ejecucion_id "
+                "SET o.status='CANCELED' "
+                "WHERE g.trading_mode=%s "
+                "AND g.estado IN ('CERRADO','CIERRE_FALLIDO') "
+                "AND o.status IN (%s,%s,%s,%s)",
+                (args.mode, *OPEN_ORDER_STATUS))
+            n_orders_stale = cur.rowcount
 
             # 3) Niveles abiertos -> CANCELLED (los FILLED se conservan)
             await cur.execute(
@@ -151,6 +177,7 @@ async def _main():
             print("\nAPLICADO:")
             print(f"  grid_ejecuciones CERRADO : {n_grid}")
             print(f"  órdenes CANCELED         : {n_orders}")
+            print(f"  órdenes stale CANCELED   : {n_orders_stale}")
             print(f"  niveles CANCELLED        : {n_levels}")
             print(f"  fills CLEAN_SLATE        : {n_fills}")
             print(f"  grid_estados ABORTADO    : {n_estados}")
