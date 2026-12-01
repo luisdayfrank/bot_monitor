@@ -575,12 +575,12 @@ class Config(BaseModel):
     # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     # FASE 4.5: SWEEPER DE HUÃ‰RFANOS + CIERRE POR PAR + DETECTOR DE PIERNA ATASCADA
     # â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-    fase45_policy: str = "SHADOW"               # P0-A: detector/log, sin ejecutar cierres
+    fase45_policy: str = "ACTIVE"               # P0-E: permite cerrar huérfanas; live_pair_close sigue OFF
     fase45_sweeper_interval_seg: int = 900      # Barrido de posiciones cada 15 min (+1 al arranque)
     fase45_pair_fee_taker: float = 0.0005       # Taker fee estimado por pierna (0.05%)
     fase45_pair_fee_margin_mult: float = 2.0    # Neto del par debe ser >= fees_est Ã— este margen
-    fase45_lone_leg_policy: str = "ALERT"       # ALERT | CLOSE (pierna huÃ©rfana sola)
-    fase45_lone_leg_max_close_usdt: float = 30.0  # CLOSE solo si notional <= este tope
+    fase45_lone_leg_policy: str = "CLOSE"       # P0-E: ALERT | CLOSE (pierna huérfana sola)
+    fase45_lone_leg_max_close_usdt: float = 50.0  # P0-E: 6 huérfanas <=42.9 USDT
     fase45_stuck_age_hours: float = 2.0         # Detector: edad mÃ­nima del round-trip
     fase45_stuck_dist_steps: float = 3.0        # Detector: distancia en contra, en steps
     fase45_max_cierres_por_dia: int = 10        # Tope de seguridad diario de cierres F45

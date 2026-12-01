@@ -25,6 +25,7 @@ from database_v5 import (
     guardar_orden_ejecucion,
     actualizar_orden_fill,
     actualizar_grid_ejecucion_cierre,
+    marcar_ordenes_grid_canceladas,
     # CR16: Tracking proactivo de fills
     guardar_fill_tracking,
     cargar_fills_sin_procesar,
@@ -410,6 +411,8 @@ class GridExecutor:
         self._fees_diarias: float = 0.0
         self._fees_dia_contador: str = ""
         self._fees_pausa_activa: bool = False
+        # P0-D: latch del límite de pérdida diario (una alerta/abort por día).
+        self._limite_perdida_dia: str = ""
 
     def _get_symbol_lock(self, symbol: str) -> asyncio.Lock:
         """Obtiene o crea un lock para un símbolo (V8)."""
@@ -1634,30 +1637,43 @@ class GridExecutor:
             pass  # Nunca romper el flujo por telemetría
 
     async def _cancelar_tp_si_existe(self, state: GridExecutionState, pos: PosicionReal):
-        """Cancela la orden de take-profit de una posición si aún está pendiente."""
-        if pos.orden_cierre_id and state.grid_state:
-            try:
-                self._registrar_cancelacion_propia(pos.orden_cierre_id)  # P5
-                await self._api_call(asyncio.to_thread(
-                    self.client.futures_cancel_order,
-                    symbol=state.symbol,
-                    orderId=pos.orden_cierre_id
-                ))
-                print(f"  [EXECUTOR] {state.symbol} TP {pos.orden_cierre_id} cancelado")
-            except BinanceAPIException as e:
-                # F12.7 — I-S3-2: -2011 = la orden ya no existe (p.ej. cancel_all
-                # previo del kill switch). El estado deseado ya se cumplió.
-                if e.code == -2011:
-                    print(f"  [EXECUTOR] {state.symbol} TP {pos.orden_cierre_id} "
-                          f"ya no existe (cancelado antes)")
-                else:
-                    print(f"  ⚠️ [EXECUTOR] Error cancelando TP {pos.orden_cierre_id}: {e}")
-            except Exception as e:
-                print(f"  ⚠️ [EXECUTOR] Error cancelando TP {pos.orden_cierre_id}: {e}")
-            finally:
-                # Limpiar tracking SIEMPRE, incluso si la cancelación falla
-                if pos.id in state.grid_state.ordenes_tp_pendientes:
-                    del state.grid_state.ordenes_tp_pendientes[pos.id]
+        """Cancela la orden de take-profit de una posición si aún está pendiente.
+
+        P0-F: usa también gs.ordenes_tp_pendientes[pos.id] como fallback cuando
+        pos.orden_cierre_id quedó stale/None. Antes solo miraba el linkage de la
+        posición y podía dejar viva una TP antigua al crear una nueva (6 grupos
+        de TP NEW duplicados en el backup). Limpia AMBOS al terminar.
+        """
+        gs = state.grid_state
+        tp_id = pos.orden_cierre_id
+        if not tp_id and gs:
+            tp_id = gs.ordenes_tp_pendientes.get(pos.id)
+        if not tp_id:
+            return
+        pos.orden_cierre_id = tp_id
+        try:
+            self._registrar_cancelacion_propia(tp_id)  # P5
+            await self._api_call(asyncio.to_thread(
+                self.client.futures_cancel_order,
+                symbol=state.symbol,
+                orderId=tp_id
+            ))
+            print(f"  [EXECUTOR] {state.symbol} TP {tp_id} cancelado")
+        except BinanceAPIException as e:
+            # F12.7 — I-S3-2: -2011 = la orden ya no existe (p.ej. cancel_all
+            # previo del kill switch). El estado deseado ya se cumplió.
+            if e.code == -2011:
+                print(f"  [EXECUTOR] {state.symbol} TP {tp_id} "
+                      f"ya no existe (cancelado antes)")
+            else:
+                print(f"  ⚠️ [EXECUTOR] Error cancelando TP {tp_id}: {e}")
+        except Exception as e:
+            print(f"  ⚠️ [EXECUTOR] Error cancelando TP {tp_id}: {e}")
+        finally:
+            # P0-F: limpiar tracking y linkage SIEMPRE, incluso si falla.
+            if gs:
+                gs.ordenes_tp_pendientes.pop(pos.id, None)
+            pos.orden_cierre_id = None
 
     # ═══════════════════════════════════════════════════════════════════════════
     # V6.0 PUNTO 1: REPOSICIÓN DE NIVELES (REPLENISH)
@@ -2338,6 +2354,12 @@ class GridExecutor:
         # V7.1 FASE 1: Lock atómico por símbolo
         lock = self._grid_creation_locks.setdefault(symbol, asyncio.Lock())
         async with lock:
+            # P0-D: tras el límite diario no se abren grids nuevos hasta el
+            # siguiente día UTC. Evita que el bot re-abra y vuelva a perder.
+            if self._limite_perdida_alcanzado_hoy():
+                print(f"  🛑 [P0-D] {symbol} {direction} bloqueado: límite de pérdida diario alcanzado.")
+                self._ultimo_rechazo[symbol] = 'limite_perdida_diaria'
+                return
             print(f"  [EXECUTOR] >>> SOLICITUD RECIBIDA: {symbol} {direction} @ ${price:.4f}")
             print(f"  [EXECUTOR] Params: grids={params.get('grid_count')}, range=[{params.get('lower_limit')}, {params.get('upper_limit')}], step_pct={params.get('step_pct')}%")
             
@@ -2525,6 +2547,11 @@ class GridExecutor:
         # V7.1 FASE 1: Lock atómico por símbolo
         lock = self._grid_creation_locks.setdefault(symbol, asyncio.Lock())
         async with lock:
+            # P0-D: tras el límite diario no se abren grids nuevos hasta el
+            # siguiente día UTC. Evita que el bot re-abra y vuelva a perder.
+            if self._limite_perdida_alcanzado_hoy():
+                print(f"  🛑 [P0-D] {symbol} NEUTRAL bloqueado: límite de pérdida diario alcanzado.")
+                return
             if symbol in self._grids and self._grids[symbol].activa:
                 print(f"  ⚠️ [EXECUTOR] {symbol} Ya hay grid activo")
                 return
@@ -2994,6 +3021,10 @@ class GridExecutor:
                     pos_amt = self._get_position_neta_hedge(position)
                 if abs(pos_amt) < Decimal('0.0001'):
                     print(f"  🚨 [V7.1] {symbol} Grid fantasma detectado (0 órdenes, 0 posición). Marcando cerrado.")
+                    try:
+                        await marcar_ordenes_grid_canceladas(state.grid_id)
+                    except Exception as e_g:
+                        print(f"  ⚠️ [P0-G] {symbol} No se pudieron marcar órdenes: {e_g}")
                     await actualizar_grid_ejecucion_cierre(
                         grid_id=state.grid_id,
                         estado='CERRADO',
@@ -4815,6 +4846,7 @@ class GridExecutor:
         # el TP quedaba de ~1/20 de la posición real (pos_004 ARB: LONG 1122.2
         # con TP de 39.8). Buscar la posición por pos_id y usar su qty total.
         qty = 0.0
+        pos_p1 = None
         if pos_id and gs:
             pos_p1 = next((p for p in gs.posiciones if p.id == pos_id), None)
             if pos_p1 is not None and pos_p1.qty > 0:
@@ -4825,6 +4857,12 @@ class GridExecutor:
         if qty <= 0:
             print(f"  ⚠️ [E.2] {symbol} qty inválida ({qty}), abortando TP")
             return
+
+        # P0-F: cancelar CUALQUIER TP previo de esta posición antes de crear
+        # uno nuevo. El caller P5 ya lo hace en el caso normal; esto cubre el
+        # linkage stale/None que dejaba dos TP NEW para el mismo pos_id.
+        if pos_p1 is not None:
+            await self._cancelar_tp_si_existe(state, pos_p1)
 
         # E.2 FIX: Cancelar orden de entrada conflictiva en ese precio+side
         prefix = f"CM{state.grid_id}"
@@ -5696,7 +5734,14 @@ class GridExecutor:
 
     async def _paso_completar_cierre(self, state: GridExecutionState, cierre: CierreState):
         """Completa el cierre solo si todas las verificaciones pasaron."""
-        
+        # P0-G: el cierre ya verificó que no quedan órdenes vivas; sincronizar
+        # los estados NEW/PARTIALLY_FILLED de la DB para no dejar stale rows.
+        try:
+            await marcar_ordenes_grid_canceladas(state.grid_id)
+        except Exception as e:
+            print(f"  ⚠️ [P0-G] {cierre.symbol} No se pudieron marcar órdenes "
+                  f"canceladas en DB: {e}")
+
         # Cerrar GridState interno
         precio_actual = self.precios_vivo.get(cierre.symbol, 0)
         if state.grid_state and precio_actual > 0:
@@ -5811,6 +5856,10 @@ class GridExecutor:
     # FASE 3 PLAN 6.3: LÍMITE DE PÉRDIDA DIARIA
     # ═══════════════════════════════════════════════════════════════════════════════
 
+    def _limite_perdida_alcanzado_hoy(self) -> bool:
+        """P0-D: true si el límite diario ya se disparó hoy (UTC)."""
+        return getattr(self, '_limite_perdida_dia', '') == time.strftime('%Y-%m-%d')
+
     async def _verificar_limite_perdida(self):
         """FASE 3: Aborta todos los grids si el PnL diario (cerrado + activo) supera el límite.
 
@@ -5818,6 +5867,11 @@ class GridExecutor:
         gross y las fees podían drenar el saldo sin que saltara el freno de emergencia.
         """
         LIMITE_PERDIDA = CONFIG.grid_limite_perdida_diaria_usdt
+        hoy = time.strftime('%Y-%m-%d')
+        # P0-D: latch. Si ya se disparó hoy, no repetir alerta/abortos cada ciclo.
+        # La creación de grids también queda bloqueada hasta el día siguiente.
+        if self._limite_perdida_dia == hoy:
+            return
         try:
             from database_v5 import _get_db
             db = await _get_db()
@@ -5843,6 +5897,9 @@ class GridExecutor:
                 print(f"  [EXECUTOR] PnL diario neto check | Cerrado: {pnl_cerrado:+.4f} | Activo: {pnl_activo:+.4f} | Total: {pnl_total:+.4f}")
 
             if pnl_total < LIMITE_PERDIDA:
+                # P0-D: fijar el latch ANTES de alertar/abortar. Aunque un
+                # _abortar_grid falle, no se repite el spam cada ciclo.
+                self._limite_perdida_dia = hoy
                 print(f"  🛑 [EXECUTOR] LÍMITE DE PÉRDIDA ALCANZADO (neto): {pnl_total:.4f} USDT. Cerrando TODO.")
                 if self.notifier:
                     try:

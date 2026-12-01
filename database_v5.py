@@ -2187,6 +2187,20 @@ async def actualizar_grid_ejecucion_cierre(grid_id, estado, pnl_real, fees_real,
     """, (estado, pnl_real, fees_real, razon_cierre, grid_id))
 
 
+async def marcar_ordenes_grid_canceladas(grid_id, status='CANCELED'):
+    """P0-G: marca órdenes abiertas de un grid como CANCELED al cerrar.
+
+    Evita que queden cientos de NEW stale en grid_ejecucion_ordenes para grids
+    ya cerrados (backup: 2,455 NEW en CERRADO/CIERRE_FALLIDO).
+    """
+    await _execute_with_retry("""
+        UPDATE grid_ejecucion_ordenes
+        SET status = ?
+        WHERE grid_ejecucion_id = ?
+          AND status IN ('NEW', 'PARTIALLY_FILLED', 'PENDING', 'OPEN')
+    """, (status, int(grid_id)))
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # CR16: FUNCIONES DE ACCESO A FILLS (TRACKING PROACTIVO)
 # ═══════════════════════════════════════════════════════════════════════════════
