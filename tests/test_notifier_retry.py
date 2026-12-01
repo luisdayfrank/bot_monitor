@@ -43,9 +43,46 @@ async def _run():
     print('  [OK] P0-A: HTML inválido -> fallback texto plano')
 
 
+async def _run_retry_after():
+    class _FakeRetryAfter(Exception):
+        def __init__(self, retry_after):
+            self.retry_after = retry_after
+
+    class _FakeBot2:
+        def __init__(self):
+            self.calls = 0
+
+        async def send_message(self, **kw):
+            self.calls += 1
+            if self.calls == 1:
+                raise nv.RetryAfter(0.01)
+            return True
+
+    n = object.__new__(nv.Notifier)
+    n.bot = _FakeBot2()
+    n._send_sem = asyncio.Semaphore(1)
+    n._send_rate_lock = asyncio.Lock()
+    n._last_send_ts = 0.0
+    n._min_send_interval = 0.0
+    old_chat = CONFIG.telegram_chat_id
+    orig_retry = nv.RetryAfter
+    CONFIG.telegram_chat_id = '123'
+    nv.RetryAfter = _FakeRetryAfter
+    try:
+        ok = await n._enviar_con_reintentos('ok')
+    finally:
+        CONFIG.telegram_chat_id = old_chat
+        nv.RetryAfter = orig_retry
+
+    assert ok
+    assert n.bot.calls == 2, n.bot.calls
+    print('  [OK] P0-J: 429/RetryAfter -> espera y reintenta')
+
+
 def main():
     asyncio.run(_run())
-    print('P0-A notifier retry: PASS')
+    asyncio.run(_run_retry_after())
+    print('P0-A/J notifier retry: PASS')
 
 
 if __name__ == '__main__':

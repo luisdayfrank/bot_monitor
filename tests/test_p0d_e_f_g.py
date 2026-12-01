@@ -71,7 +71,12 @@ class _BlockStub(ex.GridExecutor):
     def __init__(self):
         self._grid_creation_locks = {}
         self._grids = {}
+        self._ultimo_rechazo = {}
         self._limite_perdida_dia = time.strftime('%Y-%m-%d')
+        self.signal_states = {'TESTUSDT': SimpleNamespace(
+            estado='NEUTRAL_GRID', _prev_estado='MONITOREO',
+            neutral_grid_timestamp=1, grid_params_neutral={},
+            filtro_macro_aprobado=True, direccion_filtro='LONG')}
 
     async def _verificar_grid_existente_en_binance(self, symbol):
         raise AssertionError('P0-D no bloqueó: siguió a verificar órdenes')
@@ -81,7 +86,8 @@ async def _test_p0d_block():
     stub = _BlockStub()
     await ex.GridExecutor._crear_grid_neutral_locked(
         stub, 'TESTUSDT', {'grid_count': 6}, 100.0)
-    print('  [OK] P0-D: creación neutral bloqueada tras límite diario')
+    assert stub.signal_states['TESTUSDT'].estado == 'MONITOREO'
+    print('  [OK] P0-D: creación neutral bloqueada y SignalState -> MONITOREO')
 
 
 class _FakeClient:
