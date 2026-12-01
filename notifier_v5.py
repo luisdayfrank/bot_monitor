@@ -28,6 +28,7 @@ class Notifier:
         self._send_rate_lock = asyncio.Lock()
         self._last_send_ts = 0.0
         self._min_send_interval = 0.5
+        self._send_block_until = 0.0
         self._last_update_id = 0
         self.signal_generator = None
         self._ws_last_msg_time = datetime.now(pytz.UTC)
@@ -85,6 +86,7 @@ class Notifier:
                 except Exception:
                     delay = 5.0
                 delay = min(max(delay, 1.0), 30.0)
+                self._send_block_until = time.monotonic() + delay
                 logging.warning(
                     "Telegram 429: esperando %.1fs (intento %s/%s)",
                     delay, intento + 1, max_retries)
@@ -109,6 +111,9 @@ class Notifier:
         return False
 
     async def enviar_telegram(self, mensaje: str):
+        # P0-J: si Telegram está en flood wait, no seguir intentando cada ciclo.
+        if time.monotonic() < getattr(self, '_send_block_until', 0.0):
+            return
         # FASE 3 FIX: Rastreo de flujo para diagnóstico
         print(f"  [TELEGRAM] Enviando mensaje ({len(mensaje)} chars): {mensaje[:60]}...")
         

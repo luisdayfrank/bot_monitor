@@ -1049,6 +1049,17 @@ class SignalGenerator:
         FASE 4.1: Evalúa entrada y salida del estado NEUTRAL_GRID.
         Retorna True si entró a NEUTRAL_GRID (el flujo principal debe detenerse).
         """
+        # P0-I.2: si el límite diario está latcheado, no entrar a NEUTRAL_GRID.
+        # Evita que el dashboard muestre grids que el executor va a rechazar.
+        _ex = getattr(self, 'executor', None)
+        if (_ex is not None and hasattr(_ex, '_limite_perdida_alcanzado_hoy')
+                and _ex._limite_perdida_alcanzado_hoy()):
+            if state.estado == 'NEUTRAL_GRID':
+                state.estado = 'MONITOREO'
+                state.neutral_grid_timestamp = 0
+                state.grid_params_neutral = None
+            return False
+
         entro_neutral_grid = False
 
         # V7.2: Puerta propia del grid neutral. Las 5 condiciones de evaluar_grid_neutro

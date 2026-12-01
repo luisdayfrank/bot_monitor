@@ -1033,6 +1033,11 @@ class GridExecutor:
             st.estado = 'MONITOREO'
             print(f"  🔄 [P0-I] {symbol} SignalState ARMED -> MONITOREO (límite diario)")
 
+    def _reset_all_signal_states_por_limite(self):
+        """P0-I: limpiar todos los estados visuales al disparar el límite."""
+        for sym in list(getattr(self, 'signal_states', {}).keys()):
+            self._marcar_signal_bloqueado_limite(sym)
+
     async def run(self):
         """Loop principal del executor."""
         print("  [EXECUTOR] Iniciando GridExecutor...")
@@ -5919,6 +5924,7 @@ class GridExecutor:
                 # P0-D: fijar el latch ANTES de alertar/abortar. Aunque un
                 # _abortar_grid falle, no se repite el spam cada ciclo.
                 self._limite_perdida_dia = hoy
+                self._reset_all_signal_states_por_limite()
                 print(f"  🛑 [EXECUTOR] LÍMITE DE PÉRDIDA ALCANZADO (neto): {pnl_total:.4f} USDT. Cerrando TODO.")
                 if self.notifier:
                     try:
