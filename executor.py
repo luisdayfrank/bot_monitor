@@ -1017,6 +1017,22 @@ class GridExecutor:
             st.direccion_filtro = None
             print(f"  🔄 [SYNC] {symbol} SignalState -> MONITOREO (grid neutral cerrado por executor)")
 
+    def _marcar_signal_bloqueado_limite(self, symbol: str):
+        """P0-I: si P0-D bloquea la creación, revertir el estado visual.
+
+        Evita que el dashboard muestre NEUTRAL_GRID/ARMED para grids que el
+        executor rechazó por límite diario (no existen órdenes reales).
+        """
+        st = self.signal_states.get(symbol) if getattr(self, 'signal_states', None) else None
+        if st is None:
+            return
+        if st.estado == 'NEUTRAL_GRID':
+            self._sincronizar_signal_grid_neutral_cerrado(symbol)
+        elif st.estado == 'ARMED':
+            st._prev_estado = 'ARMED'
+            st.estado = 'MONITOREO'
+            print(f"  🔄 [P0-I] {symbol} SignalState ARMED -> MONITOREO (límite diario)")
+
     async def run(self):
         """Loop principal del executor."""
         print("  [EXECUTOR] Iniciando GridExecutor...")
@@ -2359,6 +2375,7 @@ class GridExecutor:
             if self._limite_perdida_alcanzado_hoy():
                 print(f"  🛑 [P0-D] {symbol} {direction} bloqueado: límite de pérdida diario alcanzado.")
                 self._ultimo_rechazo[symbol] = 'limite_perdida_diaria'
+                self._marcar_signal_bloqueado_limite(symbol)
                 return
             print(f"  [EXECUTOR] >>> SOLICITUD RECIBIDA: {symbol} {direction} @ ${price:.4f}")
             print(f"  [EXECUTOR] Params: grids={params.get('grid_count')}, range=[{params.get('lower_limit')}, {params.get('upper_limit')}], step_pct={params.get('step_pct')}%")
@@ -2551,6 +2568,8 @@ class GridExecutor:
             # siguiente día UTC. Evita que el bot re-abra y vuelva a perder.
             if self._limite_perdida_alcanzado_hoy():
                 print(f"  🛑 [P0-D] {symbol} NEUTRAL bloqueado: límite de pérdida diario alcanzado.")
+                self._ultimo_rechazo[symbol] = 'limite_perdida_diaria'
+                self._marcar_signal_bloqueado_limite(symbol)
                 return
             if symbol in self._grids and self._grids[symbol].activa:
                 print(f"  ⚠️ [EXECUTOR] {symbol} Ya hay grid activo")

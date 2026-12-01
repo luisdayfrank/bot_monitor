@@ -4,11 +4,12 @@ import os
 import shutil
 import signal
 import subprocess
+import time
 from datetime import datetime, timedelta
 from plyer import notification
 from telegram import Bot, Update, InputFile
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, RetryAfter
 from telegram.request import HTTPXRequest
 from config import CONFIG
 from database_v5 import obtener_tamano_db_mb
@@ -23,6 +24,10 @@ class Notifier:
         self.bot = (Bot(token=CONFIG.telegram_token, request=self._request)
                     if CONFIG.telegram_token else None)
         self._send_sem = asyncio.Semaphore(4)
+        # P0-J: throttle global (Telegram 429 flood) y último envío.
+        self._send_rate_lock = asyncio.Lock()
+        self._last_send_ts = 0.0
+        self._min_send_interval = 0.5
         self._last_update_id = 0
         self.signal_generator = None
         self._ws_last_msg_time = datetime.now(pytz.UTC)
@@ -71,6 +76,20 @@ class Notifier:
                     parse_mode=parse_mode
                 )
                 return True
+            except RetryAfter as e:
+                # P0-J: Telegram 429/flood. Honor retry_after (cap 30s para no
+                # bloquear el arranque eternamente) y reintentar.
+                raw = getattr(e, 'retry_after', 5)
+                try:
+                    delay = raw.total_seconds() if hasattr(raw, 'total_seconds') else float(raw)
+                except Exception:
+                    delay = 5.0
+                delay = min(max(delay, 1.0), 30.0)
+                logging.warning(
+                    "Telegram 429: esperando %.1fs (intento %s/%s)",
+                    delay, intento + 1, max_retries)
+                await asyncio.sleep(delay)
+                continue
             except Exception as e:
                 # P0-A: un HTML inválido no se arregla reintentando el mismo
                 # texto; se reintenta una vez en texto plano para no perder la alerta.
@@ -100,6 +119,13 @@ class Notifier:
             mensaje = mensaje[:4000] + "\n\n<i>[Mensaje truncado por límite de Telegram]</i>"
         
         async with self._send_sem:
+            # P0-J: mínimo 0.5s entre envíos para no re-disparar el flood 429.
+            async with self._send_rate_lock:
+                ahora = time.monotonic()
+                espera = self._min_send_interval - (ahora - self._last_send_ts)
+                if espera > 0:
+                    await asyncio.sleep(espera)
+                self._last_send_ts = time.monotonic()
             enviado = await self._enviar_con_reintentos(mensaje)
         if enviado:
             print(f"  📤 Telegram: {mensaje[:45]}...")
